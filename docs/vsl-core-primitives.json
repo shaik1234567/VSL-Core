@@ -425,6 +425,34 @@
     ]
   },
 
+  "governance_spec": {
+    "purpose": "A fill-in template (vsl-governance.yaml) in which product managers, business analysts and developers declare an agent's decision points, drift prevention rules, Invariants, Pre-Nodes, thresholds, Terminal States and authorities, and the module that checks and builds it.",
+    "module": "vsl_core.spec",
+    "install": "pip install \"super-semantics-vsl[spec]\" (PyYAML, for .yaml specs; .json specs need nothing extra)",
+    "cli": {
+      "new": "python -m vsl_core.spec new DIR -- writes vsl-governance.yaml and vsl-governance.schema.json",
+      "check": "python -m vsl_core.spec check FILE -- findings at error/todo/warning level; exit 1 while any error or todo remains",
+      "explain": "python -m vsl_core.spec explain TOPIC -- a construct (invariant, pre_node, gamma, ...), DC-.. or SO-.. code",
+      "schema": "python -m vsl_core.spec schema -- prints the JSON Schema",
+      "skill": "python -m vsl_core.spec skill [DIR] -- writes SKILL.md for an AI assistant (default .claude/skills/vsl-governance-spec)",
+      "generate": "python -m vsl_core.spec generate FILE --target python|typescript|deno --out DIR [--check] -- gates + one test per acceptance example; only the rule functions are hand-written; --check fails on edited/stale generated files",
+      "pack": "python -m vsl_core.spec pack TOOL [DIR] -- rovo, copilot, chatgpt (author the spec); replit, lovable, base44, agents (build to it); github (CI workflow)"
+    },
+    "api": [
+      "load_spec(path_or_dict) -> dict",
+      "check_spec(path_or_dict) -> list[Finding(level, path, message)], errors first",
+      "build_spec(path_or_dict, resolve=None) -> BuiltSpec; raises SpecError on any error or todo; resolve maps 'package.module:function' to the function (default: import it)",
+      "BuiltSpec.gates_for(decision_point) -> [Invariant | PreNode] in order",
+      "await BuiltSpec.check_decision(decision_point, candidate_input, ledger=, decision_id=, instance_id=None, caused_by=None) -> gate records; on denial writes PRE_NODE (and TERMINAL if the spec names one) and raises InvariantViolation or AutomationDeniedException",
+      "BuiltSpec.record_action(decision_point, ledger=, decision_id=) -> the action record",
+      "BuiltSpec.compile(adapter, decision_point, ledger=None, decision_id=None, instance_id=None) -> [(gate name, compiled gate)] for a framework adapter",
+      "BuiltSpec.compile_gate(adapter, gate_name, ledger=None, decision_id=None, instance_id=None) -> one compiled gate; with ledger (VerbaLedger or zero-arg callable) each decision is written via write_gate_decision as it runs; decision_id/instance_id may be functions of the candidate; ValueError if ledger without decision_id",
+      "python -m vsl_core.spec generate FILE --target python|typescript|deno --out DIR [--import-ext none|.js|.ts] [--test-runner vitest|node] [--check]; rule module may define candidate_from_example(gate, given) / candidateFromExample to build typed inputs for the generated tests"
+    ],
+    "invariant_or_pre_node": "A yes/no rule that must always stop the action -> Invariant (no retry, on_violation Terminal State). A degree that can be scored with a margin and retried -> Pre-Node (monitor returns GammaEstimate, threshold 1.1, or 1.2 for payments/medical/legal).",
+    "docs": "docs/governance-spec/README.md, docs/governance-spec/GUIDE.md, examples/governance-spec/"
+  },
+
   "common_mistakes": [
     "Passing assurance_basis=AssuranceBasis(...) to a PreNode/Invariant/AllowedState -- deprecated since 0.4.0: it raises FutureWarning and changes nothing. Delete the argument.",
     "Assuming a TerminalState or ledger write happens automatically when a gate raises -- it doesn't; the calling code must catch the exception and write the entry itself.",

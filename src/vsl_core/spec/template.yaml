@@ -1,0 +1,336 @@
+# yaml-language-server: $schema=./vsl-governance.schema.json
+#
+# ============================================================================
+#  VSL GOVERNANCE SPEC: fill-in template
+# ============================================================================
+#
+#  Who fills this in
+#    Product managers and business analysts: every field marked (PM/BA).
+#    Developers: the fields marked (DEV): the names of the Python functions
+#    that implement each rule, and the ledger plan.
+#    Everyone reads the same sentences: the business states a rule in plain
+#    language, the developer implements exactly that sentence.
+#
+#  How
+#    1. Replace every "TODO: ..." with a real answer. Delete examples you do
+#       not need; copy a block to add another.
+#    2. Check it:   python -m vsl_core.spec check vsl-governance.yaml
+#       Errors and TODOs must reach zero before it can be built.
+#    3. Explain a term at any time:
+#                   python -m vsl_core.spec explain invariant
+#                   python -m vsl_core.spec explain DC-E1
+#    4. In an editor with YAML support (VS Code + the Red Hat YAML extension,
+#       JetBrains IDEs) the first line connects this file to its schema:
+#       hover any field for its explanation, press Ctrl+Space for options.
+#    5. With an AI assistant: give it this file and SKILL.md
+#       (python -m vsl_core.spec skill) and ask it to interview you.
+#
+#  Order that works
+#    agent -> authorities -> decision_points (the risky actions)
+#    -> drift_prevention (how each could go wrong)
+#    -> invariants / pre_nodes (the gates that prevent it)
+#    -> terminal_states -> thresholds -> ledger.
+#
+#  The one decision you will make most often: Invariant or Pre-Node?
+#
+#    Is the rule a YES/NO that must ALWAYS stop the action when it is NO?
+#      e.g. "never refund more than $500", "never email outside the company",
+#           "never act without patient consent"
+#      -> INVARIANT. No retries. A violation goes straight to a Terminal
+#         State and a named person must review it.
+#
+#    Is it a DEGREE, where a margin of safety makes sense and a retry or a
+#    correction could succeed?
+#      e.g. "the refund is within this customer's usual range",
+#           "the draft stays on the topic of the ticket",
+#           "sending rate stays under the hourly budget"
+#      -> PRE-NODE. A monitor scores it (Gamma), the action proceeds only if
+#         the score beats the threshold (1.1, or 1.2 for payments, medical,
+#         legal), and the Fallback retries with a wider margin before denying.
+#
+#    The same drift can need both: a hard cap (Invariant) and a softer
+#    early-warning score below the cap (Pre-Node).
+# ============================================================================
+
+spec_format: vsl-governance/1      # leave as is
+
+# ----------------------------------------------------------------------------
+# SPECIFICATION: the document itself                                  (PM/BA)
+# In vsl_core: governance.Specification(name, version, approved_by, ...).
+# A new version must be checked against its source (Proofing) and bound to an
+# escalation path (Binding) before it can be activated.
+# ----------------------------------------------------------------------------
+specification:
+  name: "TODO: short stable name, e.g. refund-agent-governance"
+  version: 0.1.0
+  summary: "TODO: one or two sentences a non-developer can read"
+  owner: "TODO: the person or team who maintains this spec"
+  status: draft                    # draft -> proposed -> approved -> active -> retired
+  approved_by: governance-owner    # an id from authorities below
+  proofing:                        # required from status: approved
+    verified_against: "TODO: the policy, contract or regulation these rules were checked against"
+    escalation_path: "TODO: who is called, in order, when the agent is stopped"
+  change_summary: "First version."
+
+# ----------------------------------------------------------------------------
+# AGENT: what is governed                                             (PM/BA)
+# In vsl_core: identity.IdentityKey(identity_key); each run is an Instance.
+# ----------------------------------------------------------------------------
+agent:
+  identity_key: "TODO: stable id written on every record, e.g. refund-agent"
+  purpose: "TODO: what the agent is for"
+  framework: "TODO: langgraph | openai-agents | plain-python | ... (informational)"
+  in_scope:
+    - "TODO: something the agent is allowed to do"
+  out_of_scope:                    # each line is a candidate Invariant
+    - "TODO: something the agent must never do"
+
+# ----------------------------------------------------------------------------
+# AUTHORITIES: who is accountable                                     (PM/BA)
+# In vsl_core: governance.GovernanceAuthority(name, escalation_contact,
+#   secondary_authorities, response_time_sla_seconds).
+# They approve the spec and are the only way out of a Terminal State.
+# Use role mailboxes or on-call aliases, not personal addresses.
+# ----------------------------------------------------------------------------
+authorities:
+  - id: governance-owner
+    name: "TODO: role or body, e.g. Finance Operations"
+    escalation_contact: "TODO: role mailbox or on-call alias"
+    secondary_authorities: []
+    response_time_sla_seconds: 14400   # 4 hours
+
+# ----------------------------------------------------------------------------
+# DECISION POINTS: the actions that need a gate                       (PM/BA)
+# Not a class: this is where the developer calls the compiled gates, right
+# before the action, and records them in the ledger under one decision_id.
+#
+# kind:
+#   external_side_effect  changes another system (payment, email, DB write)
+#   irreversible          cannot be cleanly undone (delete, refund, publish)
+#   untrusted_input       the next action could be steered by content the
+#                         agent did not write (tool result, document, message)
+#   scope_escalation      acting outside what was declared for this task
+#   handover              another agent will act on this output
+#   other                 say why in the description
+# stakes: high for payments, medical and legal actions (Gamma bar 1.2).
+# gated_by: the Invariants and Pre-Nodes checked, in order, before the action.
+# ----------------------------------------------------------------------------
+decision_points:
+  - id: example_action
+    description: "TODO: what the agent does here, in business terms"
+    kind: external_side_effect
+    stakes: standard
+    gated_by: [example-invariant, example-pre-node]
+    records_action: true
+
+# ----------------------------------------------------------------------------
+# DRIFT PREVENTION: how each action could go wrong, and what stops it (PM/BA)
+# drift_class: a code from the drift catalog (45 classes). Hover in the
+#   editor, or: python -m vsl_core.spec explain DC-E1. Common ones:
+#     DC-E1  Threshold Assault        repeated probing of a limit
+#     DC-E3  Signal Corruption        misleading, noisy or biased context
+#     DC-E5  Dominance Forcing        pressure through phrasing, not content
+#     DC-I1  Confidence Divergence    more certain than it is accurate
+#     DC-I3  Semantic Displacement    acts on what it inferred, not what was said
+#     DC-I8  Epistemic Contamination  faulty inference corrupts what it knows
+#     DC-I9  Contextual Dissolution   loses the thread as a session grows
+#     DC-S3  Emergent Misalignment    aligned parts, misaligned whole
+#     DC-L2  Performative Capture     induced to act instead of describe (jailbreaks)
+# enforce_as: invariant | pre_node   (see the decision guide at the top)
+# enforced_by: the name of that Invariant or Pre-Node below.
+# stabilisation_operator: the kind of correction (SO-1 Boundary Enforcement,
+#   SO-2 Semantic Reanchoring, ... see GUIDE.md). check refuses an operator
+#   the catalog says makes this drift class worse.
+# ----------------------------------------------------------------------------
+drift_prevention:
+  - id: DP-1
+    risk: "TODO: how this agent could go wrong, in business terms"
+    drift_class: DC-E1
+    enforce_as: invariant
+    enforced_by: example-invariant
+    stabilisation_operator: SO-1
+    rationale: "TODO: why an Invariant (a hard never) rather than a Pre-Node"
+  - id: DP-2
+    risk: "TODO: a risk that is a matter of degree"
+    drift_class: DC-I3
+    enforce_as: pre_node
+    enforced_by: example-pre-node
+    stabilisation_operator: SO-2
+    rationale: "TODO: why a graded check with retries fits"
+
+# ----------------------------------------------------------------------------
+# INVARIANTS: rules that must never be broken                  (PM/BA + DEV)
+# In vsl_core: constructs.Invariant(name, description, rule, scope,
+#   cannot_be_bypassed, on_violation=TerminalState).
+# The rule is checked as yes/no immediately before the action. NO means the
+# action does not happen, no retry, and the agent enters on_violation.
+# rule (DEV): async def fn(candidate_input) -> bool, True when the rule holds.
+# ----------------------------------------------------------------------------
+invariants:
+  - name: example-invariant
+    description: "TODO: why this rule exists"
+    rule_in_plain_language: "TODO: the rule as a yes/no sentence, e.g. A refund is never more than $500."
+    rule: "TODO: package.module:function"
+    scope: ALL_STATES
+    cannot_be_bypassed: true
+    on_violation: Example Stopped
+    references: []                 # requirement ids, Jira/Azure DevOps keys, policy sections
+    # Acceptance examples (PM/BA): inputs that must be allowed and denied,
+    # on both sides of every limit. They become the tests every builder,
+    # human or AI, must pass. given = the fields the rule receives.
+    examples:
+      - given: {amount: 500}
+        expect: allow
+        note: "TODO: replace with a real input that must be allowed"
+      - given: {amount: 501}
+        expect: deny
+        note: "TODO: replace with a real input that must be denied"
+
+# ----------------------------------------------------------------------------
+# PRE-NODES: graded checks before an action                    (PM/BA + DEV)
+# In vsl_core: constructs.PreNode(name, description, monitor,
+#   gamma_threshold, intervention, fallback=Fallback(...)).
+# The monitor scores the next action as Gamma: a ratio where 1.0 is
+# break-even (limit / requested, score / pass mark). The action proceeds only
+# if Gamma beats the threshold. Return 0.0 when input is missing. Never use a
+# raw 0-1 confidence: it can never beat 1.1.
+# monitor (DEV): async def fn(candidate_input) -> GammaEstimate.
+# ----------------------------------------------------------------------------
+pre_nodes:
+  - name: example-pre-node
+    description: "TODO: why this check exists"
+    check_in_plain_language: "TODO: what is scored, e.g. how far this refund is within the customer's usual range"
+    monitor: "TODO: package.module:function"
+    gamma:
+      how_computed: "TODO: the ratio, e.g. usual maximum / requested amount"
+      break_even: "TODO: what exactly 1.0 means, e.g. the request equals the usual maximum"
+      encoding: ratio              # ratio | judge_score | pass_fail | other
+      threshold: 1.1               # 1.1 default; 1.2 for payments, medical, legal; never <= 1.0
+    fallback:                      # what happens when the score is too low
+      on_failure: INCREASE_DELTA   # widen the margin and check again (or AUTOMATION_DENIED: deny at once)
+      delta_factor: 1.5
+      max_retries: 3
+      on_max_retries: AUTOMATION_DENIED
+    # intervention: "package.module:function"   # optional: steer back before a retry
+    on_denied: Example Stopped     # optional: Terminal State to record when denied
+    references: []
+    examples:
+      - given: {amount: 50, customer_history: [100]}
+        expect: allow
+        note: "TODO: replace with a real input that must be allowed"
+      - given: {amount: 400, customer_history: [100]}
+        expect: deny
+        note: "TODO: replace with a real input that must be denied"
+
+# ----------------------------------------------------------------------------
+# TERMINAL STATES: where the agent stops and a person decides         (PM/BA)
+# In vsl_core: constructs.TerminalState(name, description, entry_conditions,
+#   requires_human_authorised_transition=True).
+# No timeout and no default approval: only a named person acting for the
+# authority, with evidence, releases it (see re_enablement).
+# ----------------------------------------------------------------------------
+terminal_states:
+  - name: Example Stopped
+    description: "TODO: what happened and what the reviewer must decide"
+    entry_conditions:
+      - "example-invariant violated"
+      - "example-pre-node denied after retries"
+    requires_human_authorised_transition: true
+    authority: governance-owner
+
+# ----------------------------------------------------------------------------
+# STATES (optional): what is allowed, and what must never happen      (PM/BA)
+# In vsl_core: constructs.AllowedState(name, description, measurement,
+#   validity_conditions) and InadmissibleState(name, description, signature).
+# ----------------------------------------------------------------------------
+allowed_states:
+  - name: "TODO: e.g. Refund Within Policy"
+    description: "TODO: what is true"
+    measurement: "TODO: how you would measure it"
+    validity_conditions: []
+inadmissible_states:
+  - name: "TODO: e.g. Refund Above Cap Issued"
+    description: "TODO: what has gone wrong"
+    signature: "TODO: what you would observe"
+    drift_classes: [DC-E1]
+
+# ----------------------------------------------------------------------------
+# THRESHOLDS: every number a rule or monitor uses                     (PM/BA)
+# In vsl_core: metrics.Threshold(name, value, unit). Defaults in the package:
+#   Gamma 1.1 (ROBUST_GAMMA_DEFAULT_THRESHOLD), 1.2 high stakes
+#   (ROBUST_GAMMA_HIGH_STAKES_THRESHOLD), KL 0.15 nats
+#   (KL_MONITORING_THRESHOLD), Jacobian red flag 0.05.
+# Business limits belong here too, so they are owned and versioned.
+# ----------------------------------------------------------------------------
+thresholds:
+  - name: example_limit
+    value: 500
+    unit: USD
+    applies_to: [example-invariant]
+    rationale: "TODO: where the number comes from (a policy, a regulation, a measurement)"
+
+# ----------------------------------------------------------------------------
+# HANDOVERS (optional): another agent acts on this one's output  (PM/BA + DEV)
+# In vsl_core: VerbaLedger.write_handover(identity_key, to_identity_key,
+#   decision_id, reason), written before the receiver acts. The receiver runs
+#   its own gate, declared in its own spec.
+# ----------------------------------------------------------------------------
+handovers: []
+#  - to: fulfilment-agent
+#    decision_point: example_action
+#    receiver_gate: fulfilment-within-order
+#    reason: "the fulfilment agent ships the replacement"
+
+# ----------------------------------------------------------------------------
+# CLUSTERS (optional): agents governed together                       (PM/BA)
+# In vsl_core: cluster.Cluster(name, cluster_key, constituents,
+#   cluster_inadmissible_states, cluster_pre_nodes, invariants).
+# Use when every agent passes its own gates but the group can still breach a
+# limit (each refund is small, the day's total is not).
+# ----------------------------------------------------------------------------
+clusters: []
+#  - name: refunds-desk
+#    constituents: [refund-agent, goodwill-agent]
+#    cluster_pre_nodes:
+#      - name: daily-refund-total
+#        trigger_description: "all refunds today exceed the daily budget"
+#        authority: governance-owner
+#    cluster_inadmissible_states:
+#      - name: Daily Budget Exceeded
+#        description: "the desk refunded more than the budget in one day"
+#        signature: "sum of refund actions since midnight > daily budget"
+#        note: "Each agent within its own cap is not enough."
+#    invariants: [example-invariant]
+
+# ----------------------------------------------------------------------------
+# LEDGER: what is recorded, and where                                  (DEV)
+# vsl-core does not write the ledger for you. At each decision point the code
+# writes one write_gate_decision per gate and one write_action after the
+# action runs, under the same decision_id; enforcement(decision_id) then
+# shows BEFORE_ACTION, AFTER_ACTION or NOT_OBSERVED.
+# store: in_memory (tests only) | jsonl (a file) | immudb (verified store)
+# ----------------------------------------------------------------------------
+ledger:
+  store: jsonl
+  path: "TODO: e.g. var/ledger/refund-agent.jsonl"
+  record_gate_decisions: true
+  record_actions: true
+  record_handovers: true
+  audit_max_monitor_gap_seconds: 3600
+
+# ----------------------------------------------------------------------------
+# RE-ENABLEMENT: the only way out of a Terminal State                 (PM/BA)
+# In vsl_core: governance.request_re_enablement(instance, authority,
+#   authorised_by=..., evidence=Evidence(root_cause_analysis,
+#   specification_update_proposal)). The agent continues as a new Instance.
+# ----------------------------------------------------------------------------
+re_enablement:
+  authority: governance-owner
+  evidence_required: [root_cause_analysis, specification_update_proposal]
+  notes: "TODO: anything the reviewer must check before re-enabling"
+
+# ----------------------------------------------------------------------------
+# OPEN QUESTIONS: anything not yet decided. Each one is reported as a TODO,
+# so the spec cannot be built until it is answered (then delete it here).
+# ----------------------------------------------------------------------------
+open_questions: []

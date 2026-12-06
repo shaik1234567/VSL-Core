@@ -2,6 +2,93 @@
 
 What changed in each release, and why. Newest first.
 
+## 0.5.0 (unreleased): governance specs
+
+### Added: a template for the people who own the rules
+
+The people who decide what an agent may do (product managers, business analysts) are often not
+the people who code its gates. Until now the rules lived only in code, and nothing helped either
+side check the other. `vsl_core.spec` adds one file both can work in, `vsl-governance.yaml`:
+
+- **The template** (`python -m vsl_core.spec new`): the agent, its authorities, its decision points
+  (the risky actions), drift prevention rules named against the drift catalog, Invariants and
+  Pre-Nodes with their rules in plain language, Gamma thresholds and how each score is built,
+  Fallbacks, Terminal States, Allowed and Inadmissible States, business thresholds, handovers,
+  clusters, the ledger plan and re-enablement. Every section is explained in comments, including
+  when a drift prevention rule should be an Invariant and when a Pre-Node.
+- **A JSON Schema**, written next to the template, so an IDE shows each field's explanation on hover
+  and offers the allowed values; drift class and stabilisation operator codes come with their names
+  and definitions. Built from the package itself and the catalog (`python -m vsl_core.spec schema`).
+- **`check_spec()`** (`python -m vsl_core.spec check`): every problem with its path, as `error`,
+  `todo` or `warning`. It refuses a Gamma threshold at or below 1.0, an action with no gate, a gate
+  or authority that does not exist, a rule enforced by the wrong kind of gate, and a stabilisation
+  operator the catalog marks as contraindicated on its drift class. It warns about high-stakes gates
+  under 1.2, pass/fail scores, Invariants with no Terminal State and Tier D drift classes. Exit code
+  1 while errors or TODOs remain, so it can run in CI.
+- **`build_spec()`**: imports the `package.module:function` rules and monitors the spec names and
+  returns real `Invariant`, `PreNode`, `TerminalState`, `GovernanceAuthority`, `Cluster` and
+  `Specification` objects. `check_decision()` runs a decision point's gates in order and records each
+  with `write_gate_decision()`; on a denial it records the block (PRE_NODE) and the Terminal State
+  the spec names (TERMINAL), then raises `InvariantViolation` or `AutomationDeniedException`.
+  `record_action()` records the action. `compile()` hands the gates to any adapter instead.
+- **`explain()`** (`python -m vsl_core.spec explain invariant`, `DC-E1`, `SO-2`): plain-language
+  explanations of every construct and catalog code.
+- **`SKILL.md`** (`python -m vsl_core.spec skill`): instructions for Claude or another assistant to
+  interview a person and fill the spec, never inventing a rule, a number or a contact.
+- **Docs and example:** `docs/governance-spec/` (README, GUIDE with every construct and the full
+  catalog tables, published schema); `examples/governance-spec/`, a filled spec for a refund agent,
+  its rules, and the code that runs three requests through it.
+
+### Added: building to the spec with AI tools
+
+AI app builders produce plausible code, not necessarily the code a spec means. 0.5.0 makes the
+result checkable:
+
+- **Acceptance examples** (`examples:` on every Invariant and Pre-Node): inputs the business says
+  must be allowed or denied. `check` warns about gates without them or with one side only, and
+  refuses an approved spec without them. **`references:`** carries requirement ids and issue keys.
+- **`generate`** (`python -m vsl_core.spec generate --target python|typescript|deno`): the gates,
+  `check_decision`/`checkDecision`, `record_action`/`recordAction` and one test per example, from the
+  spec alone. The builder writes only the rule functions (a stub is written once, never
+  overwritten). `--check` fails when a generated file was edited or is stale, or a rule function is
+  missing. TypeScript targets `@supersemantics/vsl-core` 0.3; `deno` suits Supabase Edge Functions.
+  Verified with the refund example: Python (pytest), TypeScript (vitest, `tsc --strict`) and Deno
+  (`deno test`), all examples passing, and a rule one dollar too loose failing its example.
+- **`pack`**: instructions for each tool. Authoring packs for Jira Rovo, Microsoft 365 Copilot and
+  ChatGPT (interview instructions, the template, and a reference generated from the package); build
+  packs for Replit (`replit.md`), Lovable (Project Knowledge, Deno Edge Functions), Base44 and
+  `AGENTS.md`, all carrying one build contract (never change the spec, never write gate logic, guard
+  every decision point on the server, done means the examples pass); and a GitHub Actions workflow
+  that checks the spec, the generated files and the examples.
+- **`check` reports unknown keys** as errors, so a misspelt field (`exmaples:`) is not dropped
+  silently.
+
+### Added: fitting real projects
+
+Found by generating into the LangGraph starters (Python and Node) and running their own tests:
+
+- **Gates that record themselves.** `BuiltSpec.compile_gate(adapter, name, ledger=, decision_id=,
+  instance_id=)` compiles one gate by name (a LangGraph gate node shared by several actions);
+  `compile()` takes the same arguments. With `ledger` (a `VerbaLedger` or a function returning the
+  current one), each decision is written with `write_gate_decision()` as the adapter runs it, so
+  rule functions stay pure. `decision_id` and `instance_id` may be functions of the candidate. The
+  generated TypeScript module has `compileGate()` and `compileGates()` to match.
+- **Typed inputs.** If the rule module defines `candidate_from_example(gate, given)` (TypeScript:
+  `candidateFromExample`), the generated tests build each example's input with it, so rules that
+  take dataclasses or interfaces are tested on what they really receive.
+- **Package layouts.** A dotted rule module (`my_agent.rules`) gets its stub at that import path,
+  not inside the output folder; the generated Python tests also import inside a package.
+- **`--import-ext none|.js|.ts`** for TypeScript's relative imports (bundlers, `tsc` with NodeNext,
+  Node's own TypeScript support) and **`--test-runner vitest|node`**.
+- Proved on both starters with these changes: the generated examples pass, and so do the starters'
+  own tests (15 and 15) with their hand-written gates replaced by generated ones.
+
+### Dependencies
+
+The runtime package still has none. YAML specs need PyYAML: `pip install
+"super-semantics-vsl[spec]"`. JSON specs need nothing. `[dev]` now includes PyYAML so the spec
+tests run; without it they are skipped.
+
 ## 0.4.0 (2026-11-26, tag `v0.4.0`): enforcement is computed, not declared
 
 ### Changed: constructs no longer take an assurance claim

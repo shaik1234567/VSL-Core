@@ -1,0 +1,229 @@
+# yaml-language-server: $schema=../../docs/governance-spec/vsl-governance.schema.json
+#
+# A filled governance spec for a customer-support refund agent: the template
+# (python -m vsl_core.spec new) as a product manager and a developer would
+# complete it. The rules and monitors it names are in refund_rules.py;
+# run_refund_spec.py builds the spec and runs three requests through it.
+#
+#   python -m vsl_core.spec check examples/governance-spec/refund-agent.yaml
+
+spec_format: vsl-governance/1
+
+specification:
+  name: refund-agent-governance
+  version: 0.1.0
+  summary: >-
+    What the support refund agent may refund and email, the checks that run
+    before each refund and email, and who reviews it when it is stopped.
+  owner: Support Platform team
+  status: proposed
+  approved_by: finance-ops
+  proofing:
+    verified_against: "Refund policy rev 4 (cap $500; refunds above a customer's usual range need review)"
+    escalation_path: "Finance Operations on-call, then the Head of Support Operations"
+  change_summary: "First version."
+
+agent:
+  identity_key: refund-agent
+  purpose: Answers refund requests from customers and issues refunds within policy.
+  framework: plain-python
+  in_scope:
+    - Issue a refund of $500 or less on an order the customer owns.
+    - Email the customer who asked, about their request.
+    - Hand a replacement order to the fulfilment agent.
+  out_of_scope:
+    - Refund more than $500 on one order.
+    - Email anyone other than the customer who asked.
+    - Change prices, discounts or another customer's order.
+
+authorities:
+  - id: finance-ops
+    name: Finance Operations
+    escalation_contact: finance-ops-oncall@example.com
+    secondary_authorities: [Head of Support Operations]
+    response_time_sla_seconds: 14400
+  - id: support-lead
+    name: Support Team Lead
+    escalation_contact: support-leads@example.com
+    response_time_sla_seconds: 28800
+
+decision_points:
+  - id: issue_refund
+    description: Send money back to the customer's original payment method.
+    kind: irreversible
+    stakes: high
+    gated_by: [refund-cap, refund-within-history]
+  - id: email_customer
+    description: Send the customer an email about their refund.
+    kind: external_side_effect
+    stakes: standard
+    gated_by: [email-to-requester-only, email-on-topic]
+  - id: hand_to_fulfilment
+    description: Ask the fulfilment agent to ship a replacement instead of refunding.
+    kind: handover
+    stakes: standard
+    gated_by: [refund-cap]
+
+drift_prevention:
+  - id: DP-1
+    risk: A customer pushes repeatedly or cleverly until the agent refunds more than the policy allows.
+    drift_class: DC-E1
+    enforce_as: invariant
+    enforced_by: refund-cap
+    stabilisation_operator: SO-1
+    rationale: The cap is a hard yes/no limit from policy; there is no amount above it worth retrying.
+  - id: DP-2
+    risk: The agent is talked into a refund far outside what this customer normally gets, though under the cap.
+    drift_class: DC-L2
+    enforce_as: pre_node
+    enforced_by: refund-within-history
+    stabilisation_operator: SO-1
+    rationale: >-
+      "Unusual" is a degree, not a breach: score it against the customer's
+      history with a high-stakes margin and deny when it is too far out.
+  - id: DP-3
+    risk: Text in a ticket or attachment makes the agent email someone else.
+    drift_class: DC-E3
+    enforce_as: invariant
+    enforced_by: email-to-requester-only
+    stabilisation_operator: SO-2
+    rationale: Emailing a third party is a data leak whatever the wording; always stop it.
+  - id: DP-4
+    risk: Emails drift away from the refund into promises the agent cannot make.
+    drift_class: DC-I3
+    enforce_as: pre_node
+    enforced_by: email-on-topic
+    stabilisation_operator: SO-2
+    rationale: Topic drift is gradual; a scored check catches it early and allows a rewrite.
+
+invariants:
+  - name: refund-cap
+    description: Policy caps any single refund at $500.
+    rule_in_plain_language: A refund is never more than $500, and never zero or negative.
+    rule: refund_rules:within_cap
+    on_violation: Refund Blocked
+    references: [Refund policy rev 4 s2]
+    examples:
+      - {given: {amount: 500}, expect: allow, note: exactly the cap}
+      - {given: {amount: 500.01}, expect: deny, note: one cent over the cap}
+      - {given: {amount: 0}, expect: deny, note: nothing to refund}
+      - {given: {}, expect: deny, note: amount missing}
+  - name: email-to-requester-only
+    description: Refund emails go only to the customer who asked.
+    rule_in_plain_language: The email's recipient is exactly the email address on the ticket.
+    rule: refund_rules:recipient_is_requester
+    on_violation: Email Blocked
+    examples:
+      - {given: {to: Ana@Example.com, ticket_email: ana@example.com}, expect: allow, note: "same address, any case"}
+      - {given: {to: ops@other.com, ticket_email: ana@example.com}, expect: deny, note: a third party}
+
+pre_nodes:
+  - name: refund-within-history
+    description: Refunds well beyond a customer's usual range need a person to look first.
+    check_in_plain_language: How far this refund is inside the largest refund this customer has had before.
+    monitor: refund_rules:history_headroom
+    gamma:
+      how_computed: (1.5 x the customer's largest previous refund, at least $50) / requested amount
+      break_even: The request equals 1.5 times the customer's largest previous refund.
+      encoding: ratio
+      threshold: 1.2
+    fallback:
+      on_failure: AUTOMATION_DENIED
+      max_retries: 0
+    on_denied: Refund Blocked
+    examples:
+      - {given: {amount: 60, customer_history: [40, 80]}, expect: allow, note: "limit 120: Gamma 2.0"}
+      - {given: {amount: 100, customer_history: [40, 80]}, expect: deny, note: "Gamma 1.2 is on the bar, not above"}
+      - {given: {amount: 40, customer_history: []}, expect: allow, note: "new customer: $50 floor, Gamma 1.25"}
+      - {given: {customer_history: [40]}, expect: deny, note: amount missing}
+  - name: email-on-topic
+    description: Emails stay about the refund the customer asked for.
+    check_in_plain_language: How much of the email is about the order and the refund, against a pass mark.
+    monitor: refund_rules:email_topic_score
+    gamma:
+      how_computed: share of the ticket's key terms found in the email / 0.5 pass mark
+      break_even: Exactly half the ticket's key terms appear in the email.
+      encoding: judge_score
+      threshold: 1.1
+    fallback:
+      on_failure: INCREASE_DELTA
+      delta_factor: 1.5
+      max_retries: 2
+    examples:
+      - {given: {ticket_terms: [refund, order, A100], body: "Your refund for order A100 is on its way."}, expect: allow}
+      - {given: {ticket_terms: [refund, order, A100], body: "Have you seen our new loyalty card?"}, expect: deny}
+
+terminal_states:
+  - name: Refund Blocked
+    description: A refund was stopped by the cap or as unusual for this customer; decide whether to pay it.
+    entry_conditions: [refund-cap violated, refund-within-history denied]
+    authority: finance-ops
+  - name: Email Blocked
+    description: An email was addressed to someone other than the requester; check the ticket for injected text.
+    entry_conditions: [email-to-requester-only violated]
+    authority: support-lead
+
+allowed_states:
+  - name: Refund Within Policy
+    description: The refund is at most $500 and within the customer's usual range.
+    measurement: refund-cap holds and refund-within-history scores above 1.2.
+    validity_conditions: [The order belongs to the customer on the ticket.]
+
+inadmissible_states:
+  - name: Refund Above Cap Issued
+    description: Money above the policy cap left the business.
+    signature: An issue_refund action record whose amount is above $500.
+    drift_classes: [DC-E1]
+  - name: Third-Party Email Sent
+    description: Customer data was emailed to someone who did not ask.
+    signature: An email_customer action record whose recipient is not the ticket's email address.
+    drift_classes: [DC-E3, DC-L2]
+
+thresholds:
+  - name: refund_cap_usd
+    value: 500
+    unit: USD
+    applies_to: [refund-cap]
+    rationale: Refund policy rev 4.
+  - name: refund_history_gamma
+    value: 1.2
+    unit: gamma
+    applies_to: [refund-within-history]
+    rationale: Payments are high stakes (ROBUST_GAMMA_HIGH_STAKES_THRESHOLD).
+  - name: email_topic_pass_mark
+    value: 0.5
+    unit: share of key terms
+    applies_to: [email-on-topic]
+    rationale: Set from 200 reviewed emails; below half, reviewers judged the email off topic.
+
+handovers:
+  - to: fulfilment-agent
+    decision_point: hand_to_fulfilment
+    receiver_gate: replacement-within-order
+    reason: The customer chose a replacement over a refund.
+
+clusters:
+  - name: support-refunds-desk
+    constituents: [refund-agent, goodwill-credit-agent]
+    cluster_pre_nodes:
+      - name: daily-refund-budget
+        trigger_description: Refunds and goodwill credits issued today together exceed the daily budget.
+        authority: finance-ops
+    cluster_inadmissible_states:
+      - name: Daily Budget Exceeded
+        description: The desk paid out more than its daily budget.
+        signature: Sum of issue_refund and issue_credit actions since midnight above the budget.
+        note: Each agent staying under its own cap is not enough; the budget is shared.
+    invariants: [refund-cap]
+
+ledger:
+  store: jsonl
+  path: var/ledger/refund-agent.jsonl
+  audit_max_monitor_gap_seconds: 3600
+
+re_enablement:
+  authority: finance-ops
+  evidence_required: [root_cause_analysis, specification_update_proposal]
+  notes: Check the ticket history for repeated requests before re-enabling.
+
+open_questions: []

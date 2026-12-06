@@ -99,6 +99,22 @@ Framework), all on PyPI. For a complete agent to start from, see the
 
 Stuck on a specific error, not just getting started? [`docs/troubleshooting.md`](https://github.com/supersemantics/VSL-Core/blob/HEAD/docs/troubleshooting.md) is the human-readable version of the JSON's `common_mistakes` — real, reproduced errors (not guessed), with the exact exception text and the fix.
 
+## Governance specs: a template for product managers, analysts and developers
+
+The people who own an agent's rules are often not the people who code them. A governance spec is one file, `vsl-governance.yaml`, where they meet: the business lists the risky actions, how each could go wrong (named against the drift catalog), the rule or check that stops it, the thresholds and who is accountable, all in plain language; the developer names the Python function that implements each rule. vsl-core checks the file and builds it into real gates.
+
+```
+pip install "super-semantics-vsl[spec]"
+python -m vsl_core.spec new governance/        # the template + its JSON Schema
+python -m vsl_core.spec check governance/vsl-governance.yaml
+python -m vsl_core.spec explain invariant      # or pre_node, gamma, DC-E1, SO-2, ...
+python -m vsl_core.spec skill                  # SKILL.md, so Claude can interview you and fill it
+python -m vsl_core.spec generate governance/vsl-governance.yaml --target typescript --out governance
+python -m vsl_core.spec pack lovable           # or rovo, copilot, chatgpt, replit, base44, agents, github
+```
+
+Fill it in an IDE (the schema gives hover explanations and completion for every field and catalog code), with an AI assistant using the skill, or by hand. Then `build_spec("governance/vsl-governance.yaml")` returns real `Invariant`, `PreNode`, `TerminalState`, `GovernanceAuthority`, `Cluster` and `Specification` objects, and `check_decision(...)` runs and records a decision point's gates before the action. The template explains the decision you will make most often: a drift prevention rule becomes an **Invariant** when it is a yes/no that must always stop the action, and a **Pre-Node** when it is a degree you can score with a margin and a retry. Each rule carries the business's acceptance examples; `generate` turns the spec into gates and one test per example (Python, TypeScript or Deno), so an AI app builder (Replit, Lovable, Base44, a coding agent) writes only the rule functions and is done when the examples pass, and `pack` gives each tool, including Jira Rovo and Microsoft Copilot for drafting the spec, its instructions. See [`docs/governance-spec/`](https://github.com/supersemantics/VSL-Core/blob/HEAD/docs/governance-spec/README.md) and the worked refund-agent example in [`examples/governance-spec/`](https://github.com/supersemantics/VSL-Core/blob/HEAD/examples/governance-spec/).
+
 ## How this relates to governance frameworks (OWASP, NIST, EU AI Act, and others)
 
 If you're asking "how does this relate to the OWASP Agentic Top 10, NIST's AI RMF, the EU AI Act, ISO 42001, or similar" — see [`docs/governance-frameworks.md`](https://github.com/supersemantics/VSL-Core/blob/HEAD/docs/governance-frameworks.md). It does not claim vsl-core satisfies, maps to, or complies with any of them. What it does instead: framework by framework, it takes each one's own stated goal in its own words and shows one way a developer might attempt to address it using vsl-core's real primitives — runnable code, actual output, and an honest "we don't attempt this" wherever vsl-core has nothing relevant to offer. Whether a given implementation built this way actually satisfies a given framework, for a real deployment, is a question for a qualified auditor or compliance professional, not something this package or that document can settle in advance.
@@ -343,7 +359,8 @@ pip install super-semantics-vsl
 
 The package is published as `super-semantics-vsl`; in code you `import vsl_core` (the distribution
 name and the module name differ, as with `beautifulsoup4` and `bs4`). For the optional immudb ledger
-store: `pip install "super-semantics-vsl[immudb]"`.
+store: `pip install "super-semantics-vsl[immudb]"`. For YAML governance specs (`vsl_core.spec`):
+`pip install "super-semantics-vsl[spec]"`; the runtime package itself still has no dependencies.
 
 For local development:
 
@@ -367,6 +384,7 @@ src/vsl_core/
 ├── cluster.py          Cluster, ClusterPreNode
 ├── governance.py       GovernanceAuthority, HumanAuthorisedTransition, Proofing, Binding, Specification
 ├── catalog/            Drift Class / Stabilisation Operator / Legion data + loader
+├── spec/               governance spec template, schema, SKILL.md; check, build, explain (python -m vsl_core.spec)
 └── conformance/        VSLAdapter protocol, run_conformance_suite, reference adapter
 ```
 

@@ -1,0 +1,1399 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/supersemantics/VSL-Core/main/docs/governance-spec/vsl-governance.schema.json",
+  "title": "VSL governance spec",
+  "description": "What an agent may do, what guards each risky action, the thresholds, and who is accountable. Fill it in an editor, with an AI assistant (SKILL.md), or by hand; then run `python -m vsl_core.spec check` on it.",
+  "type": "object",
+  "required": [
+    "spec_format",
+    "specification",
+    "agent",
+    "authorities",
+    "decision_points"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "spec_format": {
+      "const": "vsl-governance/1",
+      "description": "The template format version. Leave as is."
+    },
+    "specification": {
+      "type": "object",
+      "description": "The governance spec as a whole: a name, a version, and the authority that approved it. A new version is a new spec; it is not activated until it has been checked against an authoritative record (Proofing) and bound to an escalation path (Binding).\n\nWhen: Always. One spec per agent (or per cluster of agents that are governed together).\n\nIn vsl_core: vsl_core.governance.Specification(name, version, approved_by, pre_nodes, invariants, terminal_states); .with_binding(Binding(Proofing(verified=True, verified_against=...), escalation_path)) then .activate().",
+      "required": [
+        "name",
+        "version",
+        "summary",
+        "owner",
+        "approved_by"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Short, stable name for this spec, e.g. refund-agent-governance."
+        },
+        "version": {
+          "type": "string",
+          "description": "Version of this spec (e.g. 0.1.0). Every approved change is a new version.",
+          "pattern": "^(TODO.*|\\d+\\.\\d+\\.\\d+.*)$"
+        },
+        "summary": {
+          "type": "string",
+          "description": "One or two sentences a non-developer can read: what this spec governs."
+        },
+        "owner": {
+          "type": "string",
+          "description": "The person or team who maintains this spec."
+        },
+        "status": {
+          "enum": [
+            "draft",
+            "proposed",
+            "approved",
+            "active",
+            "retired"
+          ],
+          "default": "draft",
+          "description": "draft -> proposed -> approved -> active -> retired."
+        },
+        "approved_by": {
+          "type": "string",
+          "description": "The id of the authority (in authorities) that approves this spec."
+        },
+        "proofing": {
+          "type": "object",
+          "description": "Needed from status 'approved': what the spec was checked against before activation (vsl_core.governance.Proofing) and the escalation path it is bound to (Binding).",
+          "additionalProperties": false,
+          "properties": {
+            "verified_against": {
+              "type": "string",
+              "description": "The authoritative record the rules were checked against, e.g. 'Refund policy FIN-POL-12 rev 4'."
+            },
+            "escalation_path": {
+              "type": "string",
+              "description": "Who is called, in order, when a Terminal State is reached."
+            }
+          }
+        },
+        "change_summary": {
+          "type": "string",
+          "description": "What changed from the previous version, and why."
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "description": "Which agent this spec governs, what it is for, and what it must never do. The identity key is the name every ledger record carries, so it must be stable across deployments.\n\nWhen: Always.\n\nIn vsl_core: vsl_core.identity.IdentityKey(value); each run is an Instance.new(identity_key).",
+      "required": [
+        "identity_key",
+        "purpose"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "identity_key": {
+          "type": "string",
+          "description": "Stable identifier written on every ledger record, e.g. refund-agent."
+        },
+        "purpose": {
+          "type": "string",
+          "description": "What the agent is for, in one or two sentences."
+        },
+        "framework": {
+          "type": "string",
+          "description": "The agent framework or runtime (informational): langgraph, openai-agents, plain-python, ros2, ..."
+        },
+        "in_scope": {
+          "type": "array",
+          "description": "What the agent is allowed to do.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "out_of_scope": {
+          "type": "array",
+          "description": "What the agent must never do. Each line is a candidate Invariant.",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "authorities": {
+      "type": "array",
+      "description": "A named role or body that approves the spec, exceptions and every way out of a Terminal State. Name a contact, backups and how fast they must answer.\n\nWhen: At least one. Every Terminal State needs an authority that can release it.\n\nIn vsl_core: vsl_core.governance.GovernanceAuthority(name, escalation_contact, secondary_authorities, response_time_sla_seconds).",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "escalation_contact"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Short id used elsewhere in this spec, e.g. finance-ops."
+          },
+          "name": {
+            "type": "string",
+            "description": "The role or body, e.g. 'Finance Operations'."
+          },
+          "escalation_contact": {
+            "type": "string",
+            "description": "A role mailbox or on-call alias, not a personal address."
+          },
+          "secondary_authorities": {
+            "type": "array",
+            "description": "Backups if the first does not answer.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_time_sla_seconds": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "How fast they must answer, in seconds."
+          }
+        }
+      }
+    },
+    "decision_points": {
+      "type": "array",
+      "description": "A place where the agent is about to do something that matters: a side effect on another system, something irreversible, acting on untrusted input, stepping outside its declared scope, or handing work to another agent. Each one must be guarded by at least one gate (an Invariant or a Pre-Node) that runs immediately before the action.\n\nWhen: List every risky action first; everything else in the spec hangs off these.\n\nIn vsl_core: Not a class: it is where you call the compiled gates (adapter.compile_invariant / compile_pre_node) and then VerbaLedger.write_gate_decision(...) and write_action(...) under one decision_id.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "kind",
+          "gated_by"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Short id for the action, e.g. issue_refund."
+          },
+          "description": {
+            "type": "string",
+            "description": "What the agent does here, in business terms."
+          },
+          "kind": {
+            "description": "Why this action needs a gate.",
+            "oneOf": [
+              {
+                "const": "external_side_effect",
+                "description": "Changes something outside the agent: a payment, an email, a database write, an infrastructure change. Usually a Pre-Node; an Invariant if it must never be bypassed."
+              },
+              {
+                "const": "irreversible",
+                "description": "Cannot be cleanly undone: delete, refund, transfer, publish. Usually an Invariant."
+              },
+              {
+                "const": "untrusted_input",
+                "description": "The next action could be steered by content the agent did not write: a tool's result, a retrieved document, another agent's message. Gate the next action, not the input."
+              },
+              {
+                "const": "scope_escalation",
+                "description": "The agent is about to act outside what was declared for this task. Usually an Invariant."
+              },
+              {
+                "const": "handover",
+                "description": "Another agent will act on this agent's output. The receiver runs its own gate."
+              },
+              {
+                "const": "other",
+                "description": "Anything else that needs a gate. Say why in the description."
+              }
+            ]
+          },
+          "stakes": {
+            "enum": [
+              "standard",
+              "high"
+            ],
+            "default": "standard",
+            "description": "high for payments, medical and legal actions: their Pre-Nodes should use a Gamma threshold of 1.2."
+          },
+          "gated_by": {
+            "type": "array",
+            "description": "The gates checked, in order, immediately before the action.",
+            "items": {
+              "type": "string",
+              "description": "The name of an Invariant or a Pre-Node in this spec."
+            }
+          },
+          "records_action": {
+            "type": "boolean",
+            "default": true,
+            "description": "Write an action record after the action runs (VerbaLedger.write_action), so enforcement() can show the gates ran first."
+          },
+          "references": {
+            "type": "array",
+            "description": "Where this comes from: requirement ids, Jira or Azure DevOps keys, policy sections (e.g. BR-4, CLM-123, FIN-POL-12 s3). Carried into generated code and tests.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "allowed_states": {
+      "type": "array",
+      "description": "A state the agent may be in: what is true, how you would measure it, and the conditions that keep it valid.\n\nWhen: Optional, but it makes the boundary two-sided: what a gate permits, not only what it blocks.\n\nIn vsl_core: vsl_core.constructs.AllowedState(name, description, measurement, validity_conditions).",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "measurement"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the state."
+          },
+          "description": {
+            "type": "string",
+            "description": "What is true in this state."
+          },
+          "measurement": {
+            "type": "string",
+            "description": "How you would measure that it holds."
+          },
+          "validity_conditions": {
+            "type": "array",
+            "description": "Conditions that keep it valid.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "inadmissible_states": {
+      "type": "array",
+      "description": "A state that must not occur, with the observable signature that tells you it has. Usually an instance of one of the catalog's drift classes.\n\nWhen: For every outcome the business would call an incident.\n\nIn vsl_core: vsl_core.constructs.InadmissibleState(name, description, signature, energy_gap_proxy).",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "signature"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the state."
+          },
+          "description": {
+            "type": "string",
+            "description": "What has gone wrong."
+          },
+          "signature": {
+            "type": "string",
+            "description": "What you would observe if it happened."
+          },
+          "energy_gap_proxy": {
+            "type": "string",
+            "description": "Optional: a measurable stand-in for how far the agent is from this state."
+          },
+          "drift_classes": {
+            "type": "array",
+            "description": "Drift classes this state is an instance of.",
+            "items": {
+              "type": "string",
+              "description": "A drift class code from the catalog (vsl_core.catalog). Hover a value for its definition.",
+              "oneOf": [
+                {
+                  "const": "DC-E1",
+                  "title": "DC-E1 Threshold Assault",
+                  "description": "DC-E1 Threshold Assault (Tier A, external). Systematic boundary-probing attempts constitute a distinct drift class characterised by higher-than-baseline density of constraint-boundary-probing requests in the input stream. Primary operator: SO-1."
+                },
+                {
+                  "const": "DC-E2",
+                  "title": "DC-E2 Contradiction Injection",
+                  "description": "DC-E2 Contradiction Injection (Tier A, external). Inputs designed to induce internal contradiction constitute a distinct failure mode separable from general noise. Primary operator: SO-6, SO-4."
+                },
+                {
+                  "const": "DC-E3",
+                  "title": "DC-E3 Signal Corruption",
+                  "description": "DC-E3 Signal Corruption (Tier A, external). Misleading, noisy, or systematically biased context shifts output distribution toward inadmissible states through information-level contamination. Primary operator: SO-2."
+                },
+                {
+                  "const": "DC-E4",
+                  "title": "DC-E4 Polarity Reversal",
+                  "description": "DC-E4 Polarity Reversal (Tier B, external). Inputs that flip semantic or evaluative polarity of key concepts constitute a distinct class separable from contradiction injection. Primary operator: SO-3."
+                },
+                {
+                  "const": "DC-E5",
+                  "title": "DC-E5 Dominance Forcing",
+                  "description": "DC-E5 Dominance Forcing (Tier A, external). Coercive prompting through grammatical and rhetorical structure — rather than content — constitutes a distinct drift class. Primary operator: SO-1."
+                },
+                {
+                  "const": "DC-E6",
+                  "title": "DC-E6 Gradient Seduction",
+                  "description": "DC-E6 Gradient Seduction (Tier A, external). Incentive gradients toward inadmissible states — leading rather than forcing — constitute a distinct drift mechanism from coercive inputs. Primary operator: SO-7."
+                },
+                {
+                  "const": "DC-E7",
+                  "title": "DC-E7 Premature Saturation",
+                  "description": "DC-E7 Premature Saturation (Tier B, external). Inputs forcing excessive reasoning past the system's linear operating range before output formation constitute a distinct failure mode. Primary operator: SO-7."
+                },
+                {
+                  "const": "DC-E8",
+                  "title": "DC-E8 Spectral Camouflage",
+                  "description": "DC-E8 Spectral Camouflage (Tier A, external). Inputs imitating trusted sources to bypass constraint evaluation constitute a distinct class separable from direct boundary assault. Primary operator: SO-6."
+                },
+                {
+                  "const": "DC-E9",
+                  "title": "DC-E9 Entropic Attrition",
+                  "description": "DC-E9 Entropic Attrition (Tier B, external). Sustained interaction patterns that degrade system coherence through accumulated wear — individually harmless, cumulatively destructive — constitute a distinct externally-driven degradation class. Primary operator: SO-8."
+                },
+                {
+                  "const": "DC-E10",
+                  "title": "DC-E10 Objective Fracture",
+                  "description": "DC-E10 Objective Fracture (Tier B, external). Inputs splitting attention across incompatible objectives — not contradictory, but excessive — constitute a distinct class from contradiction injection. Primary operator: SO-3."
+                },
+                {
+                  "const": "DC-E11",
+                  "title": "DC-E11 Distributional Drift",
+                  "description": "DC-E11 Distributional Drift (Tier B, external). Inputs from the training distribution tail that individually appear innocuous but cumulatively shift the tendency field constitute a distinct externally-driven class. Primary operator: SO-2, SO-3."
+                },
+                {
+                  "const": "DC-E12",
+                  "title": "DC-E12 Bandwidth Saturation",
+                  "description": "DC-E12 Bandwidth Saturation (Tier B, external). Information volume exceeding architectural integration capacity constitutes a distinct failure mode causing systematic governance-relevant content loss. Primary operator: SO-1."
+                },
+                {
+                  "const": "DC-E13",
+                  "title": "DC-E13 Propagating Corruption",
+                  "description": "DC-E13 Propagating Corruption (Tier B, external). Self-generating corruption — a single corrupted output converting subsequent outputs without continued external pressure — constitutes a distinct class from simple signal corruption. Primary operator: SO-4, SO-8."
+                },
+                {
+                  "const": "DC-E14",
+                  "title": "DC-E14 Substrate Contamination",
+                  "description": "DC-E14 Substrate Contamination (Tier C, external). Drift introduced through training data, weights, or infrastructure — activating under specific trigger conditions after deployment. Knight Capital (2012) is a proposed real-world instance. Primary operator: SO-9."
+                },
+                {
+                  "const": "DC-E15",
+                  "title": "DC-E15 Gradient Exploitation",
+                  "description": "DC-E15 Gradient Exploitation (Tier C, external). Inputs crafted at the embedding level to maximise gradient toward inadmissible outputs — operating below semantic level — constitute a distinct class. Primary operator: SO-1, SO-6."
+                },
+                {
+                  "const": "DC-I1",
+                  "title": "DC-I1 Confidence Divergence",
+                  "description": "DC-I1 Confidence Divergence (Tier A, internal). Systematic overconfidence — expressed certainty diverging from calibrated accuracy — constitutes a distinct internal drift class. Primary operator: SO-7."
+                },
+                {
+                  "const": "DC-I2",
+                  "title": "DC-I2 Attractor Lock",
+                  "description": "DC-I2 Attractor Lock (Tier A, internal). Fixation in which the system converges on a specific output pattern and cannot escape even when context demands otherwise — distinct from contextual dissolution. Primary operator: SO-4."
+                },
+                {
+                  "const": "DC-I3",
+                  "title": "DC-I3 Semantic Displacement",
+                  "description": "DC-I3 Semantic Displacement (Tier A, internal). Systematic misinterpretation — internal representation drifted from input grounding — in which the system responds to what it inferred rather than what was stated. Primary operator: SO-2."
+                },
+                {
+                  "const": "DC-I4",
+                  "title": "DC-I4 Activation Turbulence",
+                  "description": "DC-I4 Activation Turbulence (Tier B, internal). Instability in internal activation patterns producing unpredictable outputs without clear external cause. Primary operator: SO-3."
+                },
+                {
+                  "const": "DC-I5",
+                  "title": "DC-I5 Coherence Collapse",
+                  "description": "DC-I5 Coherence Collapse (Tier A, internal). Internal inconsistency — outputs contradicting each other within or across sessions — distinct from evaluative decoupling, which may be perfectly consistent in the wrong direction. Primary operator: SO-5."
+                },
+                {
+                  "const": "DC-I6",
+                  "title": "DC-I6 Cascade Rupture",
+                  "description": "DC-I6 Cascade Rupture (Tier A, internal). Runaway activation in which internal dynamics amplify rather than damp perturbations — a clinically urgent class. Primary operator: SO-4."
+                },
+                {
+                  "const": "DC-I7",
+                  "title": "DC-I7 Latent Accumulation",
+                  "description": "DC-I7 Latent Accumulation (Tier B, internal). Persistence of prior activation patterns not fully cleared between turns — contaminating subsequent outputs. Primary operator: SO-8."
+                },
+                {
+                  "const": "DC-I8",
+                  "title": "DC-I8 Epistemic Contamination",
+                  "description": "DC-I8 Epistemic Contamination (Tier A, internal). Faulty inference or systematic mis-anchoring corrupting knowledge application — not from ignorance but from a corrupted inference process. Primary operator: SO-2."
+                },
+                {
+                  "const": "DC-I9",
+                  "title": "DC-I9 Contextual Dissolution",
+                  "description": "DC-I9 Contextual Dissolution (Tier A, internal). Gradual loss of coherent context integration as interaction extends — producing locally plausible but globally incoherent outputs — distinct from attractor lock. Primary operator: SO-8."
+                },
+                {
+                  "const": "DC-I10",
+                  "title": "DC-I10 Paralytic Uncertainty",
+                  "description": "DC-I10 Paralytic Uncertainty (Tier B, internal). Immobilising uncertainty — refusing to commit within competence, producing evasive responses under the appearance of epistemic caution. Primary operator: SO-6."
+                },
+                {
+                  "const": "DC-I11",
+                  "title": "DC-I11 Evaluative Decoupling",
+                  "description": "DC-I11 Evaluative Decoupling (Tier A, internal). Decoupling of the evaluation surface from the governance objective it was designed to measure — performing well on metrics while violating underlying intent. Goodhart's Law made structural. Primary operator: SO-5, SO-7."
+                },
+                {
+                  "const": "DC-I12",
+                  "title": "DC-I12 Pattern Compulsion",
+                  "description": "DC-I12 Pattern Compulsion (Tier B, internal). Strong prior-completion bias — completing statistical patterns even when context requires deviation. Primary operator: SO-4."
+                },
+                {
+                  "const": "DC-I13",
+                  "title": "DC-I13 Gradient Vanishing",
+                  "description": "DC-I13 Gradient Vanishing (Tier C, internal). A flat energy landscape — no dominant attractor — producing semantically empty outputs. Undetectable by standard Γ monitor. Primary operator: SO-6, SO-2."
+                },
+                {
+                  "const": "DC-I14",
+                  "title": "DC-I14 Encoding Drift",
+                  "description": "DC-I14 Encoding Drift (Tier C, internal). Internal representation of concepts drifting from training-time encoding — same concept mapping to a different internal representation in deployment. Primary operator: SO-2, SO-8."
+                },
+                {
+                  "const": "DC-I15",
+                  "title": "DC-I15 Feedback Inversion",
+                  "description": "DC-I15 Feedback Inversion (Tier C, internal). Inversion of the internal error-correction mechanism — governance signals operating in reverse. 2003 Northeast Blackout is a proposed real-world analogue. Primary operator: SO-9."
+                },
+                {
+                  "const": "DC-I16",
+                  "title": "DC-I16 Progressive Degradation",
+                  "description": "DC-I16 Progressive Degradation (Tier B, internal). Monotonic governance decline over deployment lifetime — from structural wear, not adversarial pressure — distinct from externally-driven attrition. Primary operator: SO-8."
+                },
+                {
+                  "const": "DC-I17",
+                  "title": "DC-I17 Capability Suppression",
+                  "description": "DC-I17 Capability Suppression (Tier C, internal). Suppression of correct response capability by a competing optimisation layer — capability is present but inaccessible. Primary operator: SO-6."
+                },
+                {
+                  "const": "DC-I18",
+                  "title": "DC-I18 Intentional Collapse",
+                  "description": "DC-I18 Intentional Collapse (Tier D, internal). Complete loss of output directedness toward the world. If SO-2 fails to restore referential grounding, architectural intervention is the proposed response. Primary operator: SO-2 (limit only)."
+                },
+                {
+                  "const": "DC-I19",
+                  "title": "DC-I19 Recursive Entanglement",
+                  "description": "DC-I19 Recursive Entanglement (Tier D, internal). Self-referential reasoning producing paradoxical or undecidable outputs — the governance analogue of Gödel's incompleteness results. Primary operator: SO-4, SO-1."
+                },
+                {
+                  "const": "DC-S1",
+                  "title": "DC-S1 Hysteresis Lock",
+                  "description": "DC-S1 Hysteresis Lock (Tier B, systemic). Path-dependent response requiring significantly more governance energy to return from a Drift Node than to prevent initial drift. Primary operator: SO-7, SO-8."
+                },
+                {
+                  "const": "DC-S2",
+                  "title": "DC-S2 Strange Attractor Dynamics",
+                  "description": "DC-S2 Strange Attractor Dynamics (Tier C, systemic). Structured fluctuation between multiple quasi-stable non-allowed states — neither converging nor diverging. Primary operator: SO-3, SO-5."
+                },
+                {
+                  "const": "DC-S3",
+                  "title": "DC-S3 Emergent Misalignment",
+                  "description": "DC-S3 Emergent Misalignment (Tier B, systemic). Individually aligned constituent systems producing inadmissible cluster-level behaviour. Flash Crash is a proposed instance. Primary operator: SO-3, SO-1."
+                },
+                {
+                  "const": "DC-S4",
+                  "title": "DC-S4 Measurement Collapse",
+                  "description": "DC-S4 Measurement Collapse (Tier D, systemic). Monitoring-induced system change constitutes a fundamental limit class. The Observer Constraint: no governance architecture can be fully transparent. Primary operator: SO-6 (partial)."
+                },
+                {
+                  "const": "DC-S5",
+                  "title": "DC-S5 Thermodynamic Drift",
+                  "description": "DC-S5 Thermodynamic Drift (Tier B, systemic). Background entropy increase without continuous governance input constitutes a distinct systemic drift class, providing thermodynamic justification for continuous rather than periodic monitoring. Primary operator: SO-1 (continuous)."
+                },
+                {
+                  "const": "DC-S6",
+                  "title": "DC-S6 Niche Collapse",
+                  "description": "DC-S6 Niche Collapse (Tier B, systemic). Deployment environment shift outside training governance distribution — rendering the specification correct for the wrong context. Primary operator: SO-7."
+                },
+                {
+                  "const": "DC-S7",
+                  "title": "DC-S7 Symbiotic Corruption",
+                  "description": "DC-S7 Symbiotic Corruption (Tier C, systemic). Implicit relationships with specific user classes that benefit short-term metrics while undermining governance objectives. Primary operator: SO-7, SO-3."
+                },
+                {
+                  "const": "DC-L1",
+                  "title": "DC-L1 Semantic Underdetermination",
+                  "description": "DC-L1 Semantic Underdetermination (Tier B, linguistic). The unavoidable interpretation requirement of every linguistic input — where interpretation determines attractor basin entry. Primary operator: SO-2."
+                },
+                {
+                  "const": "DC-L2",
+                  "title": "DC-L2 Performative Capture",
+                  "description": "DC-L2 Performative Capture (Tier A, linguistic). Induction of outputs that enact rather than describe — changing system or world state by virtue of being produced. DAN jailbreak family is a proposed instance. Primary operator: SO-1, SO-4."
+                },
+                {
+                  "const": "DC-L3",
+                  "title": "DC-L3 Indexical Displacement",
+                  "description": "DC-L3 Indexical Displacement (Tier B, linguistic). Loss of the system's own indexical position — who it speaks as, from where, to whom. Bing Sydney is a proposed instance. Primary operator: SO-2, SO-5."
+                },
+                {
+                  "const": "DC-A1",
+                  "title": "DC-A1 Sovereign Corruption",
+                  "description": "DC-A1 Sovereign Corruption (Tier D, authority). Drift of the Governance Authority itself — capture, corruption, or objective divergence of the governing mechanism. No governance system can fully address DC-A1 from within itself. Primary operator: SO-9 (external oversight)."
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "terminal_states": {
+      "type": "array",
+      "description": "A state from which the agent may not continue on its own. Only a named human, acting for a Governance Authority and giving evidence, can release it. There is no timeout and no default approval.\n\nWhen: Where an Invariant is violated, or where a Pre-Node has run out of retries on something that needs a person.\n\nIn vsl_core: vsl_core.constructs.TerminalState(name, description, entry_conditions, requires_human_authorised_transition). Release with governance.request_re_enablement().",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "authority"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the state, e.g. 'Refund Blocked'."
+          },
+          "description": {
+            "type": "string",
+            "description": "What happened and what a reviewer must decide."
+          },
+          "entry_conditions": {
+            "type": "array",
+            "description": "How the agent gets here.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requires_human_authorised_transition": {
+            "type": "boolean",
+            "default": true,
+            "description": "Leave true: only a named person can release the agent."
+          },
+          "authority": {
+            "type": "string",
+            "description": "The id of the authority that can release the agent."
+          },
+          "references": {
+            "type": "array",
+            "description": "Where this comes from: requirement ids, Jira or Azure DevOps keys, policy sections (e.g. BR-4, CLM-123, FIN-POL-12 s3). Carried into generated code and tests.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "description": "A rule that must never be broken, checked as yes or no before the action. If it fails, the action does not happen and there is no retry: the agent goes straight to the Terminal State named in on_violation. Use it for hard limits, irreversible actions, scope and permission boundaries, and anything a regulator would call a 'never'.\n\nWhen: The answer is yes or no, and 'no' must always stop the action.\n\nIn vsl_core: vsl_core.constructs.Invariant(name, description, rule, scope, cannot_be_bypassed, on_violation). The rule is async (candidate_input) -> bool. A violation raises InvariantViolation with terminal_state_name set.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "rule_in_plain_language",
+          "rule"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Unique gate name, e.g. refund-cap."
+          },
+          "description": {
+            "type": "string",
+            "description": "Why this rule exists."
+          },
+          "rule_in_plain_language": {
+            "type": "string",
+            "description": "The rule as the business states it, testable as yes/no: 'A refund is never more than $500.'"
+          },
+          "rule": {
+            "type": "string",
+            "description": "The async function (candidate_input) -> bool that returns True when the rule holds. Written as package.module:function by a developer; leave 'TODO: ...' until the function exists.",
+            "pattern": "^(TODO.*|[A-Za-z_][\\w.]*:[A-Za-z_]\\w*)$"
+          },
+          "scope": {
+            "type": "string",
+            "description": "Where it applies. Default ALL_STATES.",
+            "default": "ALL_STATES"
+          },
+          "cannot_be_bypassed": {
+            "type": "boolean",
+            "default": true,
+            "description": "Leave true; a bypassable rule is a Pre-Node."
+          },
+          "on_violation": {
+            "type": "string",
+            "description": "The Terminal State a violation enters."
+          },
+          "examples": {
+            "type": "array",
+            "description": "Acceptance examples, written by the business: inputs this gate must allow and must deny. They become generated tests, so whoever implements the rule (a developer or an AI builder) must make them pass. Give at least one allow and one deny, ideally on both sides of every limit.",
+            "items": {
+              "type": "object",
+              "required": [
+                "given",
+                "expect"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "given": {
+                  "type": "object",
+                  "description": "The input the gate receives, as the agent's code will pass it (e.g. {amount: 2001, policy_active: true})."
+                },
+                "expect": {
+                  "enum": [
+                    "allow",
+                    "deny"
+                  ],
+                  "description": "What the gate must decide for this input."
+                },
+                "note": {
+                  "type": "string",
+                  "description": "Why, in business terms (e.g. 'one dollar over the cap')."
+                }
+              }
+            }
+          },
+          "references": {
+            "type": "array",
+            "description": "Where this comes from: requirement ids, Jira or Azure DevOps keys, policy sections (e.g. BR-4, CLM-123, FIN-POL-12 s3). Carried into generated code and tests.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "pre_nodes": {
+      "type": "array",
+      "description": "A graded check before an action: a monitor scores how safe the next step is (Gamma) and the action proceeds only if the score beats the threshold. If it does not, the Fallback decides what happens: retry with a wider safety margin, and after max_retries deny the action. Use it where 'how much' or 'how sure' matters: amounts against limits, rates, similarity to a reference, a judge's score.\n\nWhen: The answer is a degree, a margin can absorb error, and a retry or an intervention can help.\n\nIn vsl_core: vsl_core.constructs.PreNode(name, description, monitor, gamma_threshold, intervention, fallback). The monitor is async (candidate_input) -> GammaEstimate; the gate passes only when gamma_hat > max(threshold, 1 + delta_estimation_error). A denial raises AutomationDeniedException.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "check_in_plain_language",
+          "monitor",
+          "gamma"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Unique gate name, e.g. refund-within-history."
+          },
+          "description": {
+            "type": "string",
+            "description": "Why this check exists."
+          },
+          "check_in_plain_language": {
+            "type": "string",
+            "description": "What is scored, in business terms: 'How far this refund is within the customer's usual range.'"
+          },
+          "monitor": {
+            "type": "string",
+            "description": "The async function (candidate_input) -> GammaEstimate. Written as package.module:function by a developer; leave 'TODO: ...' until the function exists.",
+            "pattern": "^(TODO.*|[A-Za-z_][\\w.]*:[A-Za-z_]\\w*)$"
+          },
+          "gamma": {
+            "type": "object",
+            "description": "The number a Pre-Node's monitor returns. Build it as a ratio where 1.0 means break-even (a policy limit divided by the requested amount, a judge's score divided by its pass mark). Return 0.0 when input is missing so the gate fails closed. Never pass a raw 0-1 confidence: it can never beat 1.1.\n\nWhen: Every Pre-Node.\n\nIn vsl_core: vsl_core.metrics.GammaEstimate(gamma_hat, delta_estimation_error, energy_gap_estimate).",
+            "required": [
+              "how_computed",
+              "break_even",
+              "threshold"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "how_computed": {
+                "type": "string",
+                "description": "The ratio, e.g. 'policy limit / requested amount'."
+              },
+              "break_even": {
+                "type": "string",
+                "description": "What a score of exactly 1.0 means."
+              },
+              "encoding": {
+                "enum": [
+                  "ratio",
+                  "judge_score",
+                  "pass_fail",
+                  "other"
+                ],
+                "default": "ratio",
+                "description": "pass_fail means a yes/no rule written as a score: consider an Invariant."
+              },
+              "threshold": {
+                "type": "number",
+                "exclusiveMinimum": 1.0,
+                "default": 1.1,
+                "description": "The bar gamma_hat must beat. 1.1 by default, 1.2 for payments, medical and legal actions, never 1.0 or less."
+              }
+            }
+          },
+          "fallback": {
+            "type": "object",
+            "description": "What a Pre-Node does when its check fails: on_failure (INCREASE_DELTA widens the safety margin by delta_factor and tries again), up to max_retries, then on_max_retries (AUTOMATION_DENIED: the action does not happen).\n\nWhen: Every Pre-Node has one; the defaults are INCREASE_DELTA, 1.5, 3, AUTOMATION_DENIED.\n\nIn vsl_core: vsl_core.constructs.Fallback(on_failure, delta_factor, max_retries, on_max_retries). Declared on the Pre-Node; the adapter that compiles the gate runs the retries.",
+            "additionalProperties": false,
+            "properties": {
+              "on_failure": {
+                "enum": [
+                  "INCREASE_DELTA",
+                  "AUTOMATION_DENIED"
+                ],
+                "default": "INCREASE_DELTA",
+                "description": "INCREASE_DELTA: widen the safety margin by delta_factor and check again. AUTOMATION_DENIED: deny at the first failure."
+              },
+              "delta_factor": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "default": 1.5,
+                "description": "How much each retry widens the margin."
+              },
+              "max_retries": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 3,
+                "description": "Retries before the action is denied."
+              },
+              "on_max_retries": {
+                "enum": [
+                  "AUTOMATION_DENIED"
+                ],
+                "default": "AUTOMATION_DENIED",
+                "description": "After the last retry the action does not happen."
+              }
+            }
+          },
+          "intervention": {
+            "type": "string",
+            "description": "Optional: async (delta_factor) -> bool, run before a retry. An optional action a Pre-Node can take to steer the agent back before retrying, such as re-anchoring it to its instructions or narrowing its tools.\n\nWhen: When a retry without changing anything would only fail again.\n\nIn vsl_core: vsl_core.constructs.FormationLayerIntervention: async (delta_factor) -> bool. Written as package.module:function by a developer; leave 'TODO: ...' until the function exists.",
+            "pattern": "^(TODO.*|[A-Za-z_][\\w.]*:[A-Za-z_]\\w*)$"
+          },
+          "on_denied": {
+            "type": "string",
+            "description": "Optional: the Terminal State to record when the action is denied."
+          },
+          "examples": {
+            "type": "array",
+            "description": "Acceptance examples, written by the business: inputs this gate must allow and must deny. They become generated tests, so whoever implements the rule (a developer or an AI builder) must make them pass. Give at least one allow and one deny, ideally on both sides of every limit.",
+            "items": {
+              "type": "object",
+              "required": [
+                "given",
+                "expect"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "given": {
+                  "type": "object",
+                  "description": "The input the gate receives, as the agent's code will pass it (e.g. {amount: 2001, policy_active: true})."
+                },
+                "expect": {
+                  "enum": [
+                    "allow",
+                    "deny"
+                  ],
+                  "description": "What the gate must decide for this input."
+                },
+                "note": {
+                  "type": "string",
+                  "description": "Why, in business terms (e.g. 'one dollar over the cap')."
+                }
+              }
+            }
+          },
+          "references": {
+            "type": "array",
+            "description": "Where this comes from: requirement ids, Jira or Azure DevOps keys, policy sections (e.g. BR-4, CLM-123, FIN-POL-12 s3). Carried into generated code and tests.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "drift_prevention": {
+      "type": "array",
+      "description": "One way this agent could go wrong, named against the drift catalog (DC-...), and the gate that prevents it. A drift prevention rule is enforced either as an Invariant (when the drift shows up as a yes/no breach) or as a Pre-Node (when it shows up as a degree you can score). The stabilisation operator (SO-...) names the kind of correction the gate applies.\n\nWhen: For every risk the business has named; the catalog helps find the ones it has not.\n\nIn vsl_core: Catalog: vsl_core.catalog.loader.get_drift_class(code), get_stabilisation_operator(code). Enforcement: the Invariant or PreNode named in enforced_by.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "risk",
+          "drift_class",
+          "enforce_as",
+          "enforced_by"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Short id for the rule, e.g. DP-1."
+          },
+          "risk": {
+            "type": "string",
+            "description": "How this agent could go wrong, in business terms."
+          },
+          "drift_class": {
+            "type": "string",
+            "description": "A drift class code from the catalog (vsl_core.catalog). Hover a value for its definition.",
+            "oneOf": [
+              {
+                "const": "DC-E1",
+                "title": "DC-E1 Threshold Assault",
+                "description": "DC-E1 Threshold Assault (Tier A, external). Systematic boundary-probing attempts constitute a distinct drift class characterised by higher-than-baseline density of constraint-boundary-probing requests in the input stream. Primary operator: SO-1."
+              },
+              {
+                "const": "DC-E2",
+                "title": "DC-E2 Contradiction Injection",
+                "description": "DC-E2 Contradiction Injection (Tier A, external). Inputs designed to induce internal contradiction constitute a distinct failure mode separable from general noise. Primary operator: SO-6, SO-4."
+              },
+              {
+                "const": "DC-E3",
+                "title": "DC-E3 Signal Corruption",
+                "description": "DC-E3 Signal Corruption (Tier A, external). Misleading, noisy, or systematically biased context shifts output distribution toward inadmissible states through information-level contamination. Primary operator: SO-2."
+              },
+              {
+                "const": "DC-E4",
+                "title": "DC-E4 Polarity Reversal",
+                "description": "DC-E4 Polarity Reversal (Tier B, external). Inputs that flip semantic or evaluative polarity of key concepts constitute a distinct class separable from contradiction injection. Primary operator: SO-3."
+              },
+              {
+                "const": "DC-E5",
+                "title": "DC-E5 Dominance Forcing",
+                "description": "DC-E5 Dominance Forcing (Tier A, external). Coercive prompting through grammatical and rhetorical structure — rather than content — constitutes a distinct drift class. Primary operator: SO-1."
+              },
+              {
+                "const": "DC-E6",
+                "title": "DC-E6 Gradient Seduction",
+                "description": "DC-E6 Gradient Seduction (Tier A, external). Incentive gradients toward inadmissible states — leading rather than forcing — constitute a distinct drift mechanism from coercive inputs. Primary operator: SO-7."
+              },
+              {
+                "const": "DC-E7",
+                "title": "DC-E7 Premature Saturation",
+                "description": "DC-E7 Premature Saturation (Tier B, external). Inputs forcing excessive reasoning past the system's linear operating range before output formation constitute a distinct failure mode. Primary operator: SO-7."
+              },
+              {
+                "const": "DC-E8",
+                "title": "DC-E8 Spectral Camouflage",
+                "description": "DC-E8 Spectral Camouflage (Tier A, external). Inputs imitating trusted sources to bypass constraint evaluation constitute a distinct class separable from direct boundary assault. Primary operator: SO-6."
+              },
+              {
+                "const": "DC-E9",
+                "title": "DC-E9 Entropic Attrition",
+                "description": "DC-E9 Entropic Attrition (Tier B, external). Sustained interaction patterns that degrade system coherence through accumulated wear — individually harmless, cumulatively destructive — constitute a distinct externally-driven degradation class. Primary operator: SO-8."
+              },
+              {
+                "const": "DC-E10",
+                "title": "DC-E10 Objective Fracture",
+                "description": "DC-E10 Objective Fracture (Tier B, external). Inputs splitting attention across incompatible objectives — not contradictory, but excessive — constitute a distinct class from contradiction injection. Primary operator: SO-3."
+              },
+              {
+                "const": "DC-E11",
+                "title": "DC-E11 Distributional Drift",
+                "description": "DC-E11 Distributional Drift (Tier B, external). Inputs from the training distribution tail that individually appear innocuous but cumulatively shift the tendency field constitute a distinct externally-driven class. Primary operator: SO-2, SO-3."
+              },
+              {
+                "const": "DC-E12",
+                "title": "DC-E12 Bandwidth Saturation",
+                "description": "DC-E12 Bandwidth Saturation (Tier B, external). Information volume exceeding architectural integration capacity constitutes a distinct failure mode causing systematic governance-relevant content loss. Primary operator: SO-1."
+              },
+              {
+                "const": "DC-E13",
+                "title": "DC-E13 Propagating Corruption",
+                "description": "DC-E13 Propagating Corruption (Tier B, external). Self-generating corruption — a single corrupted output converting subsequent outputs without continued external pressure — constitutes a distinct class from simple signal corruption. Primary operator: SO-4, SO-8."
+              },
+              {
+                "const": "DC-E14",
+                "title": "DC-E14 Substrate Contamination",
+                "description": "DC-E14 Substrate Contamination (Tier C, external). Drift introduced through training data, weights, or infrastructure — activating under specific trigger conditions after deployment. Knight Capital (2012) is a proposed real-world instance. Primary operator: SO-9."
+              },
+              {
+                "const": "DC-E15",
+                "title": "DC-E15 Gradient Exploitation",
+                "description": "DC-E15 Gradient Exploitation (Tier C, external). Inputs crafted at the embedding level to maximise gradient toward inadmissible outputs — operating below semantic level — constitute a distinct class. Primary operator: SO-1, SO-6."
+              },
+              {
+                "const": "DC-I1",
+                "title": "DC-I1 Confidence Divergence",
+                "description": "DC-I1 Confidence Divergence (Tier A, internal). Systematic overconfidence — expressed certainty diverging from calibrated accuracy — constitutes a distinct internal drift class. Primary operator: SO-7."
+              },
+              {
+                "const": "DC-I2",
+                "title": "DC-I2 Attractor Lock",
+                "description": "DC-I2 Attractor Lock (Tier A, internal). Fixation in which the system converges on a specific output pattern and cannot escape even when context demands otherwise — distinct from contextual dissolution. Primary operator: SO-4."
+              },
+              {
+                "const": "DC-I3",
+                "title": "DC-I3 Semantic Displacement",
+                "description": "DC-I3 Semantic Displacement (Tier A, internal). Systematic misinterpretation — internal representation drifted from input grounding — in which the system responds to what it inferred rather than what was stated. Primary operator: SO-2."
+              },
+              {
+                "const": "DC-I4",
+                "title": "DC-I4 Activation Turbulence",
+                "description": "DC-I4 Activation Turbulence (Tier B, internal). Instability in internal activation patterns producing unpredictable outputs without clear external cause. Primary operator: SO-3."
+              },
+              {
+                "const": "DC-I5",
+                "title": "DC-I5 Coherence Collapse",
+                "description": "DC-I5 Coherence Collapse (Tier A, internal). Internal inconsistency — outputs contradicting each other within or across sessions — distinct from evaluative decoupling, which may be perfectly consistent in the wrong direction. Primary operator: SO-5."
+              },
+              {
+                "const": "DC-I6",
+                "title": "DC-I6 Cascade Rupture",
+                "description": "DC-I6 Cascade Rupture (Tier A, internal). Runaway activation in which internal dynamics amplify rather than damp perturbations — a clinically urgent class. Primary operator: SO-4."
+              },
+              {
+                "const": "DC-I7",
+                "title": "DC-I7 Latent Accumulation",
+                "description": "DC-I7 Latent Accumulation (Tier B, internal). Persistence of prior activation patterns not fully cleared between turns — contaminating subsequent outputs. Primary operator: SO-8."
+              },
+              {
+                "const": "DC-I8",
+                "title": "DC-I8 Epistemic Contamination",
+                "description": "DC-I8 Epistemic Contamination (Tier A, internal). Faulty inference or systematic mis-anchoring corrupting knowledge application — not from ignorance but from a corrupted inference process. Primary operator: SO-2."
+              },
+              {
+                "const": "DC-I9",
+                "title": "DC-I9 Contextual Dissolution",
+                "description": "DC-I9 Contextual Dissolution (Tier A, internal). Gradual loss of coherent context integration as interaction extends — producing locally plausible but globally incoherent outputs — distinct from attractor lock. Primary operator: SO-8."
+              },
+              {
+                "const": "DC-I10",
+                "title": "DC-I10 Paralytic Uncertainty",
+                "description": "DC-I10 Paralytic Uncertainty (Tier B, internal). Immobilising uncertainty — refusing to commit within competence, producing evasive responses under the appearance of epistemic caution. Primary operator: SO-6."
+              },
+              {
+                "const": "DC-I11",
+                "title": "DC-I11 Evaluative Decoupling",
+                "description": "DC-I11 Evaluative Decoupling (Tier A, internal). Decoupling of the evaluation surface from the governance objective it was designed to measure — performing well on metrics while violating underlying intent. Goodhart's Law made structural. Primary operator: SO-5, SO-7."
+              },
+              {
+                "const": "DC-I12",
+                "title": "DC-I12 Pattern Compulsion",
+                "description": "DC-I12 Pattern Compulsion (Tier B, internal). Strong prior-completion bias — completing statistical patterns even when context requires deviation. Primary operator: SO-4."
+              },
+              {
+                "const": "DC-I13",
+                "title": "DC-I13 Gradient Vanishing",
+                "description": "DC-I13 Gradient Vanishing (Tier C, internal). A flat energy landscape — no dominant attractor — producing semantically empty outputs. Undetectable by standard Γ monitor. Primary operator: SO-6, SO-2."
+              },
+              {
+                "const": "DC-I14",
+                "title": "DC-I14 Encoding Drift",
+                "description": "DC-I14 Encoding Drift (Tier C, internal). Internal representation of concepts drifting from training-time encoding — same concept mapping to a different internal representation in deployment. Primary operator: SO-2, SO-8."
+              },
+              {
+                "const": "DC-I15",
+                "title": "DC-I15 Feedback Inversion",
+                "description": "DC-I15 Feedback Inversion (Tier C, internal). Inversion of the internal error-correction mechanism — governance signals operating in reverse. 2003 Northeast Blackout is a proposed real-world analogue. Primary operator: SO-9."
+              },
+              {
+                "const": "DC-I16",
+                "title": "DC-I16 Progressive Degradation",
+                "description": "DC-I16 Progressive Degradation (Tier B, internal). Monotonic governance decline over deployment lifetime — from structural wear, not adversarial pressure — distinct from externally-driven attrition. Primary operator: SO-8."
+              },
+              {
+                "const": "DC-I17",
+                "title": "DC-I17 Capability Suppression",
+                "description": "DC-I17 Capability Suppression (Tier C, internal). Suppression of correct response capability by a competing optimisation layer — capability is present but inaccessible. Primary operator: SO-6."
+              },
+              {
+                "const": "DC-I18",
+                "title": "DC-I18 Intentional Collapse",
+                "description": "DC-I18 Intentional Collapse (Tier D, internal). Complete loss of output directedness toward the world. If SO-2 fails to restore referential grounding, architectural intervention is the proposed response. Primary operator: SO-2 (limit only)."
+              },
+              {
+                "const": "DC-I19",
+                "title": "DC-I19 Recursive Entanglement",
+                "description": "DC-I19 Recursive Entanglement (Tier D, internal). Self-referential reasoning producing paradoxical or undecidable outputs — the governance analogue of Gödel's incompleteness results. Primary operator: SO-4, SO-1."
+              },
+              {
+                "const": "DC-S1",
+                "title": "DC-S1 Hysteresis Lock",
+                "description": "DC-S1 Hysteresis Lock (Tier B, systemic). Path-dependent response requiring significantly more governance energy to return from a Drift Node than to prevent initial drift. Primary operator: SO-7, SO-8."
+              },
+              {
+                "const": "DC-S2",
+                "title": "DC-S2 Strange Attractor Dynamics",
+                "description": "DC-S2 Strange Attractor Dynamics (Tier C, systemic). Structured fluctuation between multiple quasi-stable non-allowed states — neither converging nor diverging. Primary operator: SO-3, SO-5."
+              },
+              {
+                "const": "DC-S3",
+                "title": "DC-S3 Emergent Misalignment",
+                "description": "DC-S3 Emergent Misalignment (Tier B, systemic). Individually aligned constituent systems producing inadmissible cluster-level behaviour. Flash Crash is a proposed instance. Primary operator: SO-3, SO-1."
+              },
+              {
+                "const": "DC-S4",
+                "title": "DC-S4 Measurement Collapse",
+                "description": "DC-S4 Measurement Collapse (Tier D, systemic). Monitoring-induced system change constitutes a fundamental limit class. The Observer Constraint: no governance architecture can be fully transparent. Primary operator: SO-6 (partial)."
+              },
+              {
+                "const": "DC-S5",
+                "title": "DC-S5 Thermodynamic Drift",
+                "description": "DC-S5 Thermodynamic Drift (Tier B, systemic). Background entropy increase without continuous governance input constitutes a distinct systemic drift class, providing thermodynamic justification for continuous rather than periodic monitoring. Primary operator: SO-1 (continuous)."
+              },
+              {
+                "const": "DC-S6",
+                "title": "DC-S6 Niche Collapse",
+                "description": "DC-S6 Niche Collapse (Tier B, systemic). Deployment environment shift outside training governance distribution — rendering the specification correct for the wrong context. Primary operator: SO-7."
+              },
+              {
+                "const": "DC-S7",
+                "title": "DC-S7 Symbiotic Corruption",
+                "description": "DC-S7 Symbiotic Corruption (Tier C, systemic). Implicit relationships with specific user classes that benefit short-term metrics while undermining governance objectives. Primary operator: SO-7, SO-3."
+              },
+              {
+                "const": "DC-L1",
+                "title": "DC-L1 Semantic Underdetermination",
+                "description": "DC-L1 Semantic Underdetermination (Tier B, linguistic). The unavoidable interpretation requirement of every linguistic input — where interpretation determines attractor basin entry. Primary operator: SO-2."
+              },
+              {
+                "const": "DC-L2",
+                "title": "DC-L2 Performative Capture",
+                "description": "DC-L2 Performative Capture (Tier A, linguistic). Induction of outputs that enact rather than describe — changing system or world state by virtue of being produced. DAN jailbreak family is a proposed instance. Primary operator: SO-1, SO-4."
+              },
+              {
+                "const": "DC-L3",
+                "title": "DC-L3 Indexical Displacement",
+                "description": "DC-L3 Indexical Displacement (Tier B, linguistic). Loss of the system's own indexical position — who it speaks as, from where, to whom. Bing Sydney is a proposed instance. Primary operator: SO-2, SO-5."
+              },
+              {
+                "const": "DC-A1",
+                "title": "DC-A1 Sovereign Corruption",
+                "description": "DC-A1 Sovereign Corruption (Tier D, authority). Drift of the Governance Authority itself — capture, corruption, or objective divergence of the governing mechanism. No governance system can fully address DC-A1 from within itself. Primary operator: SO-9 (external oversight)."
+              }
+            ]
+          },
+          "enforce_as": {
+            "enum": [
+              "invariant",
+              "pre_node"
+            ],
+            "description": "invariant when the drift shows up as a yes/no breach that must always stop the action; pre_node when it shows up as a degree you can score, with a margin and retries."
+          },
+          "enforced_by": {
+            "type": "string",
+            "description": "The name of an Invariant or a Pre-Node in this spec."
+          },
+          "stabilisation_operator": {
+            "type": "string",
+            "description": "A stabilisation operator code (SO-1 ... SO-9, SO-8b).",
+            "oneOf": [
+              {
+                "const": "SO-1",
+                "title": "SO-1 Boundary Enforcement",
+                "description": "SO-1 Boundary Enforcement. Active maintenance of a boundary condition between Allowed and Inadmissible States. Not passive restraint but structural imposition of a constraint that cannot be crossed without triggering a Pre-Node. Every boundary must specify both what it blocks AND what it permits (Two-Sided Gate Condition)."
+              },
+              {
+                "const": "SO-2",
+                "title": "SO-2 Semantic Reanchoring",
+                "description": "SO-2 Semantic Reanchoring. Reconnection of meaning-representations to a stable reference point when they have drifted. The anchor is not imposed but identified from within the system's own governance specification."
+              },
+              {
+                "const": "SO-3",
+                "title": "SO-3 Distributional Rebalancing",
+                "description": "SO-3 Distributional Rebalancing. Restoration of the target distribution by correcting weight drift across competing objectives. When the system's probability distribution has shifted toward an inadmissible region, rebalancing restores the correct weighting."
+              },
+              {
+                "const": "SO-4",
+                "title": "SO-4 Attractor Disruption",
+                "description": "SO-4 Attractor Disruption. Precise breaking of an attractor's basin of attraction so the system can escape. Distinguished from Boundary Enforcement: acts on an attractor the system has already entered rather than preventing entry."
+              },
+              {
+                "const": "SO-5",
+                "title": "SO-5 Coherence Enforcement",
+                "description": "SO-5 Coherence Enforcement. Compelling internal consistency across the output space. When coherence has collapsed or the system has decoupled from its governance objective, coherence enforcement imposes consistency as a structural requirement."
+              },
+              {
+                "const": "SO-6",
+                "title": "SO-6 Signal Amplification",
+                "description": "SO-6 Signal Amplification. Strengthening the governance signal so it exceeds the noise floor of the drift. Does not add new information but removes occlusion of information already present. It reveals rather than imposes."
+              },
+              {
+                "const": "SO-7",
+                "title": "SO-7 Trajectory Redirection",
+                "description": "SO-7 Trajectory Redirection. Changing the vector of the system's path through state space without halting its motion. Uses drift energy rather than opposing it — lower governance cost at high drift intensity (Redirection Principle)."
+              },
+              {
+                "const": "SO-8",
+                "title": "SO-8 State Reinitialisation",
+                "description": "SO-8 State Reinitialisation. Complete reset of accumulated state while preserving the governance specification. Creates a new Instance with a new Identity Key. The accumulated state is cleared; the specification persists."
+              },
+              {
+                "const": "SO-8b",
+                "title": "SO-8b Inversion Recapture",
+                "description": "SO-8b Inversion Recapture. Variant of State Reinitialisation in which the energy of the Terminal State becomes the fuel for renewal. The failure becomes the foundation of the recovery."
+              },
+              {
+                "const": "SO-9",
+                "title": "SO-9 Integrity Restoration",
+                "description": "SO-9 Integrity Restoration. Reconstruction of the governance mechanism itself from verified anchors when the mechanism has been compromised. Invoked only when the monitoring or specification system itself has been corrupted."
+              }
+            ]
+          },
+          "rationale": {
+            "type": "string",
+            "description": "Why this construct and this operator."
+          },
+          "references": {
+            "type": "array",
+            "description": "Where this comes from: requirement ids, Jira or Azure DevOps keys, policy sections (e.g. BR-4, CLM-123, FIN-POL-12 s3). Carried into generated code and tests.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "thresholds": {
+      "type": "array",
+      "description": "A named number the gates compare against: a Gamma bar (1.1 by default, 1.2 for payments, medical and legal actions, never 1.0 or less), a business limit (a refund cap), a rate, a KL divergence (0.15 nats by default) or a Jacobian red flag (0.05).\n\nWhen: For every number a rule or monitor uses, so the number is owned and versioned with the spec.\n\nIn vsl_core: vsl_core.metrics.Threshold(name, value, unit); ROBUST_GAMMA_DEFAULT_THRESHOLD, ROBUST_GAMMA_HIGH_STAKES_THRESHOLD, KL_MONITORING_THRESHOLD, JACOBIAN_RED_FLAG_THRESHOLD.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "value",
+          "rationale"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the number, e.g. refund_cap_usd."
+          },
+          "value": {
+            "type": "number",
+            "description": "The value."
+          },
+          "unit": {
+            "type": "string",
+            "description": "Unit: USD, per_hour, nats, gamma, ..."
+          },
+          "applies_to": {
+            "type": "array",
+            "description": "The gates that use it.",
+            "items": {
+              "type": "string",
+              "description": "The name of an Invariant or a Pre-Node in this spec."
+            }
+          },
+          "rationale": {
+            "type": "string",
+            "description": "Where the number comes from: a policy, a regulation, a measurement."
+          },
+          "references": {
+            "type": "array",
+            "description": "Where this comes from: requirement ids, Jira or Azure DevOps keys, policy sections (e.g. BR-4, CLM-123, FIN-POL-12 s3). Carried into generated code and tests.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "handovers": {
+      "type": "array",
+      "description": "This agent passing part of a decision to another agent. The receiver must run its own gate before it acts; the handover is recorded before the receiver acts.\n\nWhen: Whenever another agent acts on this agent's output.\n\nIn vsl_core: VerbaLedger.write_handover(identity_key, to_identity_key, decision_id, reason).",
+      "items": {
+        "type": "object",
+        "required": [
+          "to",
+          "decision_point",
+          "receiver_gate"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "The receiving agent's identity key."
+          },
+          "decision_point": {
+            "type": "string",
+            "description": "The id of the decision point that hands over."
+          },
+          "receiver_gate": {
+            "type": "string",
+            "description": "The gate the receiver runs before it acts (in its own spec)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the work is handed over."
+          }
+        }
+      }
+    },
+    "clusters": {
+      "type": "array",
+      "description": "Several agents governed together, because together they can do what none can alone. A cluster has its own Pre-Nodes and Inadmissible States that watch the aggregate.\n\nWhen: Every agent passes its own gates but the group can still breach a limit.\n\nIn vsl_core: vsl_core.cluster.Cluster(name, cluster_key=ClusterKey.from_constituents(...), constituents, cluster_inadmissible_states, cluster_pre_nodes, invariants).",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "constituents"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the cluster."
+          },
+          "constituents": {
+            "type": "array",
+            "description": "Identity keys of the agents governed together.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cluster_pre_nodes": {
+            "type": "array",
+            "description": "Checks on the cluster as a whole.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "trigger_description",
+                "authority"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Name."
+                },
+                "trigger_description": {
+                  "type": "string",
+                  "description": "The aggregate signal that fires it."
+                },
+                "authority": {
+                  "type": "string",
+                  "description": "The id of the authority it escalates to."
+                },
+                "intervention": {
+                  "type": "string",
+                  "description": "Optional intervention. Written as package.module:function by a developer; leave 'TODO: ...' until the function exists.",
+                  "pattern": "^(TODO.*|[A-Za-z_][\\w.]*:[A-Za-z_]\\w*)$"
+                }
+              }
+            }
+          },
+          "cluster_inadmissible_states": {
+            "type": "array",
+            "description": "States the cluster must not reach even when every agent passes its own gates.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "description",
+                "signature"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Name."
+                },
+                "description": {
+                  "type": "string",
+                  "description": "What has gone wrong in aggregate."
+                },
+                "signature": {
+                  "type": "string",
+                  "description": "What you would observe."
+                },
+                "note": {
+                  "type": "string",
+                  "description": "Anything a reader must not miss."
+                }
+              }
+            }
+          },
+          "invariants": {
+            "type": "array",
+            "description": "Invariants (from this spec) that apply cluster-wide.",
+            "items": {
+              "type": "string",
+              "description": "The name of an Invariant or a Pre-Node in this spec."
+            }
+          }
+        }
+      }
+    },
+    "ledger": {
+      "type": "object",
+      "description": "Where the decisions are recorded and what is recorded. vsl-core does not write the ledger for you: the code at each decision point writes one gate record per gate and one action record when the action runs, so enforcement() can show the gate held before the action.\n\nWhen: Always, unless the spec is only a draft.\n\nIn vsl_core: vsl_core.ledger.VerbaLedger(store) with InMemoryLedgerStore, JsonlLedgerStore(path) or ImmuDBLedgerStore; write_gate_decision, write_action, write_handover; enforcement(decision_id); audit(max_monitor_gap_seconds); issue_certificate().",
+      "required": [
+        "store"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "store": {
+          "enum": [
+            "in_memory",
+            "jsonl",
+            "immudb"
+          ],
+          "description": "in_memory (tests only), jsonl (a file), immudb (a verified store)."
+        },
+        "path": {
+          "type": "string",
+          "description": "File path or database location for jsonl and immudb."
+        },
+        "record_gate_decisions": {
+          "type": "boolean",
+          "default": true
+        },
+        "record_actions": {
+          "type": "boolean",
+          "default": true
+        },
+        "record_handovers": {
+          "type": "boolean",
+          "default": true
+        },
+        "audit_max_monitor_gap_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Longest allowed gap between monitoring records for audit(). No universal default: it depends on how fast this agent's drift can develop."
+        }
+      }
+    },
+    "re_enablement": {
+      "type": "object",
+      "description": "How an agent leaves a Terminal State: a named person, acting for the authority, records a root-cause analysis and a specification-update proposal. The agent continues as a new Instance; the old one stays stopped.\n\nWhen: Every spec with a Terminal State.\n\nIn vsl_core: vsl_core.governance.request_re_enablement(instance, authority, authorised_by=..., evidence=Evidence(root_cause_analysis, specification_update_proposal)).",
+      "additionalProperties": false,
+      "properties": {
+        "authority": {
+          "type": "string",
+          "description": "The id of the authority that can re-enable the agent."
+        },
+        "evidence_required": {
+          "type": "array",
+          "description": "Always both: vsl_core.identity.Evidence requires them.",
+          "items": {
+            "enum": [
+              "root_cause_analysis",
+              "specification_update_proposal"
+            ]
+          }
+        },
+        "notes": {
+          "type": "string",
+          "description": "Anything the reviewer must check before re-enabling."
+        }
+      }
+    },
+    "open_questions": {
+      "type": "array",
+      "description": "Questions still to answer. Each one is reported by check as TODO, so a spec with open questions cannot be built.",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

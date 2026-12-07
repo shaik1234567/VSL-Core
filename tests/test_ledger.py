@@ -430,6 +430,22 @@ def test_issue_certificate_none_on_failed_audit():
     assert ledger.issue_certificate() is None
 
 
+def test_issue_certificate_none_when_chain_is_broken(tmp_path):
+    path = tmp_path / "ledger.jsonl"
+    ledger = VerbaLedger(JsonlLedgerStore(path))
+    ledger.write_monitor(identity_key="sys-1", drift_detected=False)
+    ledger.write(LedgerEntryType.TERMINAL, identity_key="sys-1", payload={})
+    ledger.write_monitor(identity_key="sys-1", drift_detected=False)
+
+    # Deleting the unresolved TERMINAL entry makes the five audit checks pass.
+    lines = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("\n".join([lines[0], lines[2]]) + "\n", encoding="utf-8")
+
+    assert ledger.audit().all_passed is True
+    assert ledger.verify_integrity() is False
+    assert ledger.issue_certificate() is None
+
+
 def test_issue_certificate_present_on_passed_audit_and_carries_disclaimer():
     ledger = VerbaLedger()
     ledger.write(LedgerEntryType.MONITOR, identity_key="sys-1", payload={"drift_detected": False})
